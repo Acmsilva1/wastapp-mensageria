@@ -2,14 +2,14 @@ import { recipientAccepts, recipientPermits } from '../lib/domain.mjs';
 import { metadataLookup } from './group-target.mjs';
 import { serializedId as serialized } from './serialized-id-compat.mjs';
 
-export const WATER_AMOUNTS = Object.freeze([100,200,300,400,500,1000,2000]);
+export const WATER_AMOUNTS = Object.freeze([500,1000,2000]);
 export const WATER_OPTIONS = WATER_AMOUNTS.map(n => n>=1000 ? `${n/1000} L` : `${n} ml`);
-export const WATER_QUESTION = '💧 Quanto você bebeu agora? Escolha uma opção. Cada lembrete registra apenas uma vez. Se necessário, responda a este lembrete com o volume, por exemplo: 200 ml.';
+export const WATER_QUESTION = '💧 Quer lançar água agora? (opcional)\nEscolha 500 ml, 1 L ou 2 L.\nSe não responder, no próximo lembrete esta mensagem some e chega uma nova.';
 export function parseWaterAmount(value) {
   const text=String(value ?? '').trim();
   const litres=text.match(/^([12])\s*(?:l|lt|litros?)$/i);
   if (litres) return Number(litres[1])*1000;
-  return /^(100|200|300|400|500|1000|2000)\s*(?:ml)?$/i.test(text) ? Number(text.match(/^\d+/)[0]) : null;
+  return /^(500|1000|2000)\s*(?:ml)?$/i.test(text) ? Number(text.match(/^\d+/)[0]) : null;
 }
 export function brazilDate(now=new Date()) {
   return new Intl.DateTimeFormat('en-CA',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit'}).format(now);
@@ -137,6 +137,8 @@ export function createWaterReplies({client,repo,worker,env=process.env,send=(add
   // A bounded queue prevents vote storms from creating parallel callbacks or unbounded memory.
   let tail=Promise.resolve(), pending=0;
   const seen=new Set();
+  // Falhas temporarias do callback: o reconcile em segundo plano espera antes de tentar o mesmo voto de novo e nao reenvia aviso.
+  const failures=new Map(), FAILURE_BACKOFF_MS=300000;
   function remember(key) {
     seen.add(key);
     if (seen.size>500) {
@@ -144,12 +146,13 @@ export function createWaterReplies({client,repo,worker,env=process.env,send=(add
       seen.delete(first);
     }
   }
-  async function processAnswer({messageId,actor,address,amount,own=false}) {
+  async function processAnswer({messageId,actor,address,amount,own=false,background=false}) {
     if (!messageId || !address || !WATER_AMOUNTS.includes(amount)) return;
     const candidate=await repo.waterDelivery(messageId);
     if(!candidate)return;
     const dedupe=`${candidate.id}:${messageId}:${serialized(actor)}:${amount}`;
     const action=async()=>{
+      if(background && (failures.get(dedupe)||0)>Date.now()) return;
       // Re-read after taking the same scope lock as outbound delivery.
       const job=await repo.waterDelivery(messageId);
       if (!job || job.water_prompt.date!==brazilDate()) return;
@@ -181,9 +184,15 @@ export function createWaterReplies({client,repo,worker,env=process.env,send=(add
         }
         await repo.heartbeat(worker);
         remember(dedupe);
+        failures.delete(dedupe);
         text=confirmation(result);
       } catch(error) {
         if (['water_already_recorded','water_goal_required','water_prompt_expired'].includes(error.message)) remember(dedupe);
+        else {
+          if(failures.size>500) failures.clear();
+          failures.set(dedupe,Date.now()+FAILURE_BACKOFF_MS);
+          if(background) return;
+        }
         text=error.message==='water_already_recorded' ? 'Este lembrete já foi registrado. Para outro consumo, use o app ou o próximo lembrete.'
           : error.message==='water_goal_required' ? 'Configure sua meta diária de água em ml no Super App antes de registrar o consumo.'
           : error.message==='water_prompt_expired' ? 'Este lembrete expirou. Use o lembrete de hoje.'
@@ -217,12 +226,12 @@ export function createWaterReplies({client,repo,worker,env=process.env,send=(add
         const messageId=serialized(vote.parentMessage?.id) || serialized(vote.parentMsgKey) || poll.whatsapp_id;
         const key=`${poll.id}:${messageId}:${serialized(vote.voter)}:${amount}`;
         if(seen.has(key)) continue;
-        await handlers.vote(vote);
+        await handlers.vote(vote,{background:true});
       }
     }
   }
   const handlers={
-    vote(vote) {
+    vote(vote,{background=false}={}) {
       if(vote.selectedOptions?.length!==1) return Promise.resolve();
       const parent=vote.parentMessage;
       const option=vote.selectedOptions[0];
@@ -235,7 +244,7 @@ export function createWaterReplies({client,repo,worker,env=process.env,send=(add
         console.error(JSON.stringify({event:'water_vote_incomplete',hasMessageId:Boolean(messageId),hasAddress:Boolean(address)}));
         return Promise.resolve();
       }
-      return queue({messageId,actor:vote.voter,address,amount});
+      return queue({messageId,actor:vote.voter,address,amount,background});
     },
     async message(message) {
       if(message.isForwarded || !message.hasQuotedMsg || !['chat',undefined].includes(message.type)) return;

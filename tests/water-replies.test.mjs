@@ -20,7 +20,7 @@ test('contrato assinado preserva o payload do produtor e rejeita cruzamento de p
  for(const changes of [{audience:'2'},{source:'jarvis'},{event_type:'health.diet_menu'},{water_prompt:{...valid.water_prompt,signature:'bad'}}]) assert.throws(()=>alertInput({...valid,...changes}));
  assert.equal(parseWaterAmount('200 ml'),200);assert.equal(parseWaterAmount('1 L'),1000);assert.equal(parseWaterAmount('2 litros'),2000);assert.equal(parseWaterAmount('600'),null);
  assert.equal(brazilDate(new Date('2026-10-25T01:00:00Z')),'2026-10-24');
- assert.deepEqual(WATER_OPTIONS,['100 ml','200 ml','300 ml','400 ml','500 ml','1 L','2 L']);
+ assert.deepEqual(WATER_OPTIONS,['500 ml','1 L','2 L']);
  assert.equal(chatAddressFromSerialized('true_214082795909181@lid_3EB0BB793CBD1B55815517'),'214082795909181@lid');
  assert.equal(chatAddressFromSerialized('true_5527988516301@c.us_3EB0ABC'),'5527988516301@c.us');
  assert.equal(voteChatAddress({parentMessage:{id:{$1:'true_214@lid_3EB0'},to:undefined},parentMsgKey:'true_214@lid_3EB0'}),'214@lid');
