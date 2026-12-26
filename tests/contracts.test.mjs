@@ -1,6 +1,6 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile, writeFile, mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, readFile, writeFile, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
@@ -187,11 +187,12 @@ test('reset e idempotente, restrito ao lease e mantem destinatarios, fila e logs
   const root = await mkdtemp(path.join(tmpdir(), 'pairing-reset-test-'));
   try {
     await writeFile(path.join(root,'unrelated.txt'),'preservar');
-    await writeFile(path.join(root,'RemoteAuth-mensageria.zip'),'backup');
+    await mkdir(path.join(root,'baileys-auth'),{recursive:true});
+    await writeFile(path.join(root,'baileys-auth','creds.json'),'backup');
     assert.equal(await resetPairingIfRequested(repo,worker,root),true);
     assert.equal(await resetPairingIfRequested(repo,worker,root),false);
     assert.equal(await readFile(path.join(root,'unrelated.txt'),'utf8'),'preservar');
-    await assert.rejects(readFile(path.join(root,'RemoteAuth-mensageria.zip')), {code:'ENOENT'});
+    await assert.rejects(readFile(path.join(root,'baileys-auth','creds.json')), {code:'ENOENT'});
     assert.equal((await repo.recipients()).length,1);
     assert.equal((await db.query('select * from mensageria.deliveries')).rows.length,1);
     assert.equal((await db.query('select * from mensageria.session_backups')).rows[0].name,'other-session');

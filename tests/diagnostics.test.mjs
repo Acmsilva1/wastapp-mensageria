@@ -65,24 +65,9 @@ test('falhas de envio distinguem biblioteca, contexto e ID ausente sem revelar d
   }
 });
 
-test('biblioteca real pode rejeitar antes do envio ou depois de enviar ao serializar o retorno', async () => {
-  const { Client } = createRequire(import.meta.url)('whatsapp-web.js');
-  const prior = globalThis.window;
-  let sends=0;
-  try {
-    globalThis.window={WWebJS:{
-      getChat:async()=>({}),
-      sendSeen:async()=>{},
-      sendMessage:async()=>{sends++;return {};},
-      getMessageModel(){throw new Error('model unavailable');}
-    }};
-    const client={pupPage:{evaluate:(callback,...args)=>callback(...args)}};
-    await assert.rejects(Client.prototype.sendMessage.call(client,'5511900000000@c.us','conteudo ficticio'),error=>sendDiagnostic(error)==='send_serialization_failed');
-    assert.equal(sends,1,'falha de serializacao acontece depois do envio');
-    globalThis.window.WWebJS.sendSeen=async()=>{throw new Error('getLastMsgKeyForAction is not a function');};
-    await assert.rejects(Client.prototype.sendMessage.call(client,'5511900000000@c.us','conteudo ficticio'),error=>sendDiagnostic(error)==='send_seen_failed');
-    assert.equal(sends,1,'falha sendSeen impede chamar envio');
-  } finally {
-    if(prior===undefined) delete globalThis.window;else globalThis.window=prior;
-  }
+test('sendDiagnostic classifica falhas do Baileys sem vazar dados sensiveis', () => {
+  assert.equal(sendDiagnostic(new Error('send_missing_message_id')), 'send_missing_message_id');
+  assert.equal(sendDiagnostic(new Error('send_timeout')), 'send_timeout');
+  assert.equal(sendDiagnostic(new Error('getLastMsgKeyForAction is not a function')), 'send_seen_failed');
+  assert.equal(sendDiagnostic(new Error('getMessageModel unavailable')), 'send_serialization_failed');
 });

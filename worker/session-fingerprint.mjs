@@ -6,6 +6,7 @@ import { removeSessionArtifacts } from './pairing-reset.mjs';
 // Codigo que mantem a sessao. Painel, public e group-target nao entram: nao pedem QR novo.
 export const SESSION_CODE_FILES = [
   'worker/index.mjs',
+  'worker/baileys-client.mjs',
   'worker/pairing-reset.mjs',
   'worker/volume-auth.mjs',
   'worker/session-fingerprint.mjs'
@@ -32,7 +33,7 @@ export async function sessionFingerprint() {
   return buildFingerprint(pkg.version, entries);
 }
 
-// Fingerprint ausente nao apaga. Diferente apaga so o perfil de pareamento e grava o novo.
+// Fingerprint ausente nao apaga. Diferente apaga so o pareamento Baileys e grava o novo.
 export async function applySessionFingerprint(dataPath, fingerprint, io = {}) {
   if (!/^[a-f0-9]{64}$/i.test(fingerprint || '')) throw new Error('invalid_session_fingerprint');
   const read = io.readFile || readFile;
@@ -48,3 +49,4 @@ export async function applySessionFingerprint(dataPath, fingerprint, io = {}) {
   if (previous !== fingerprint) await write(file, `${fingerprint}\n`, { mode: 0o600 });
   return changed;
 }
+

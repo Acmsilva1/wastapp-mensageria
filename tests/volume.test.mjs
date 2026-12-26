@@ -11,7 +11,7 @@ import { alertInput, recipientInput } from '../lib/domain.mjs';
 import { encrypt } from '../lib/crypto.mjs';
 import { createHandler } from '../lib/http-handler.mjs';
 import { PAIRING_SESSION_NAMES, needsFreshPairing } from '../worker/pairing-reset.mjs';
-import { VolumeAuth, SESSION_CLIENT_ID } from '../worker/volume-auth.mjs';
+import { VolumeAuth, SESSION_CLIENT_ID, BAILEYS_AUTH_DIR } from '../worker/volume-auth.mjs';
 import { SESSION_CODE_FILES, applySessionFingerprint, buildFingerprint, sessionFingerprint } from '../worker/session-fingerprint.mjs';
 
 const recipient = (overrides = {}) => recipientInput({ name: 'Teste', phone: '+55 (11) 90000-0000', audience: 'perfil-a', events: ['health.water_progress'], ...overrides });
@@ -26,29 +26,31 @@ test('fingerprint muda com a versao do worker e nao com o painel', async () => {
   assert.equal(buildFingerprint('1.0.0', files), buildFingerprint('1.0.0', files));
   assert.notEqual(buildFingerprint('1.0.0', files), buildFingerprint('1.0.1', files));
   assert.notEqual(buildFingerprint('1.0.0', files), buildFingerprint('1.0.0', [...files, ['worker/volume-auth.mjs', 'auth']]));
-  assert.deepEqual(SESSION_CODE_FILES, ['worker/index.mjs', 'worker/pairing-reset.mjs', 'worker/volume-auth.mjs', 'worker/session-fingerprint.mjs']);
+  assert.deepEqual(SESSION_CODE_FILES, ['worker/index.mjs', 'worker/baileys-client.mjs', 'worker/pairing-reset.mjs', 'worker/volume-auth.mjs', 'worker/session-fingerprint.mjs']);
   assert.equal(SESSION_CODE_FILES.some(name => name.startsWith('public/') || name.includes('group-target')), false);
   assert.equal(await sessionFingerprint(), await sessionFingerprint());
-  assert.equal(PAIRING_SESSION_NAMES.includes(`session-${SESSION_CLIENT_ID}`), true);
+  assert.equal(PAIRING_SESSION_NAMES.includes(BAILEYS_AUTH_DIR), true);
 });
 
 test('fingerprint novo apaga so o pareamento; o mesmo codigo e a primeira gravacao conservam o perfil', async () => {
   const root = await tempVolume();
-  const session = path.join(root, 'session-mensageria');
+  const session = path.join(root, BAILEYS_AUTH_DIR);
+  const legacy = path.join(root, 'session-mensageria');
   try {
-    await mkdir(path.join(session, 'Default'), { recursive: true });
-    await writeFile(path.join(session, 'Default', 'Cookies'), 'perfil');
-    await writeFile(path.join(root, 'RemoteAuth-mensageria.zip'), 'zip-antigo');
+    await mkdir(session, { recursive: true });
+    await mkdir(legacy, { recursive: true });
+    await writeFile(path.join(session, 'creds.json'), '{"me":{}}');
+    await writeFile(path.join(legacy, 'legacy.txt'), 'nao-apagar');
     await writeFile(path.join(root, 'mensageria.json'), '{"recipients":[{"id":"1"}]}');
     await writeFile(path.join(root, 'unrelated.txt'), 'preservar');
     const current = 'a'.repeat(64);
     assert.equal(await applySessionFingerprint(root, current), false);
-    assert.equal(await readFile(path.join(session, 'Default', 'Cookies'), 'utf8'), 'perfil');
+    assert.equal(await readFile(path.join(session, 'creds.json'), 'utf8'), '{"me":{}}');
     assert.equal(await applySessionFingerprint(root, current), false);
-    assert.equal(await readFile(path.join(session, 'Default', 'Cookies'), 'utf8'), 'perfil');
+    assert.equal(await readFile(path.join(session, 'creds.json'), 'utf8'), '{"me":{}}');
     assert.equal(await applySessionFingerprint(root, 'b'.repeat(64)), true);
-    await assert.rejects(readFile(path.join(session, 'Default', 'Cookies')), { code: 'ENOENT' });
-    await assert.rejects(readFile(path.join(root, 'RemoteAuth-mensageria.zip')), { code: 'ENOENT' });
+    await assert.rejects(readFile(path.join(session, 'creds.json')), { code: 'ENOENT' });
+    assert.equal(await readFile(path.join(legacy, 'legacy.txt'), 'utf8'), 'nao-apagar');
     assert.equal(await readFile(path.join(root, 'mensageria.json'), 'utf8'), '{"recipients":[{"id":"1"}]}');
     assert.equal(await readFile(path.join(root, 'unrelated.txt'), 'utf8'), 'preservar');
     assert.match(await readFile(path.join(root, 'session-fingerprint'), 'utf8'), /b{64}/);
@@ -60,20 +62,19 @@ test('LocalAuth no volume sobrevive a disconnect e destroy; logout remove so o p
   const root = await tempVolume();
   try {
     const auth = new VolumeAuth({ clientId: SESSION_CLIENT_ID, dataPath: root });
-    auth.client = { options: { puppeteer: {} } };
-    await auth.beforeBrowserInitialized();
-    const marker = path.join(auth.userDataDir, 'Default-marker');
+    await auth.prepare();
+    const marker = path.join(auth.authDir, 'creds.json');
     await writeFile(marker, 'perfil');
     await writeFile(path.join(root, 'mensageria.json'), '{"ok":true}');
     await writeFile(path.join(root, 'session-fingerprint'), 'abc');
     await auth.disconnect();
     await auth.destroy();
-    await auth.beforeBrowserInitialized();
+    await auth.prepare();
     assert.equal(await readFile(marker, 'utf8'), 'perfil');
-    auth.userDataDir = root;
+    auth.authDir = root;
     await assert.rejects(auth.logout(), /invalid_session_path/);
     assert.equal(await readFile(path.join(root, 'mensageria.json'), 'utf8'), '{"ok":true}');
-    auth.userDataDir = path.join(root, `session-${SESSION_CLIENT_ID}`);
+    auth.authDir = path.join(root, BAILEYS_AUTH_DIR);
     await auth.logout();
     await assert.rejects(readFile(marker), { code: 'ENOENT' });
     assert.equal(await readFile(path.join(root, 'mensageria.json'), 'utf8'), '{"ok":true}');

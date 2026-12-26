@@ -1,8 +1,9 @@
 import { rm } from 'node:fs/promises';
 import path from 'node:path';
+import { BAILEYS_AUTH_DIR } from './volume-auth.mjs';
 
-// Perfil LocalAuth e restos do RemoteAuth. Nao inclui mensageria.json nem session-fingerprint.
-export const PAIRING_SESSION_NAMES = ['session-mensageria', 'RemoteAuth-mensageria', 'RemoteAuth-mensageria.zip', 'wwebjs_temp_session_mensageria'];
+// Apenas credenciais do Baileys. Nao inclui mensageria.json, session-fingerprint nem restos legados do Chromium.
+export const PAIRING_SESSION_NAMES = [BAILEYS_AUTH_DIR];
 
 export async function removeSessionArtifacts(dataPath, remove = rm) {
   const root = path.resolve(dataPath);
@@ -13,7 +14,7 @@ export async function removeSessionArtifacts(dataPath, remove = rm) {
   }
 }
 
-// Chamado antes de criar o Client. Sem Chromium ou backup concorrente desta instancia.
+// Chamado antes de criar o Client. Sem socket concorrente desta instancia.
 export async function resetPairingIfRequested(repo, worker, dataPath, remove = rm) {
   const request = await repo.pendingPairingReset(worker);
   if (!request) return false;
@@ -28,8 +29,9 @@ export function qrRenewalStalled(lastQRAt, now = Date.now()) {
   return lastQRAt > 0 && now - lastQRAt > 90000;
 }
 
-// QR novo so no logout do celular (disconnected LOGOUT, inclusive post_logout).
-// auth_failure de rede, TIMEOUT, UNLAUNCHED e CONFLICT mantem o perfil no volume.
+// QR novo so no logout do celular (disconnected LOGOUT).
+// Quedas de rede, TIMEOUT, UNLAUNCHED e CONFLICT mantem a sessao no volume.
 export function needsFreshPairing(event, reason) {
   return event === 'disconnected' && reason === 'LOGOUT';
 }
+

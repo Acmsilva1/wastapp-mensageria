@@ -82,7 +82,9 @@ export function readGroupCollections() {
 }
 export async function discoverGroups(client) {
   try {
-    const groups = await metadataLookup(() => client.pupPage.evaluate(readGroupCollections));
+    const groups = typeof client?.discoverGroups === 'function'
+      ? await metadataLookup(() => client.discoverGroups())
+      : await metadataLookup(() => client.pupPage.evaluate(readGroupCollections));
     if (!Array.isArray(groups)) throw new Error('group_catalog_unavailable');
     return groups.map(g => ({id:g.id,name:g.name}));
   } catch (error) {

@@ -68,6 +68,7 @@ export async function revokeOwnMessageInPage(messageId,address) {
 }
 export async function revokeBotMessage(client,address,messageId) {
   try {
+    if(typeof client?.revokeMessage==='function')return await metadataLookup(()=>client.revokeMessage(address,messageId),10000);
     const message=await metadataLookup(()=>client.getMessageById(messageId),10000);
     if(!message)return {ok:false,code:'delete_message_unavailable',terminal:true};
     if(message.fromMe!==true || serializedId(message.id)!==messageId)return {ok:false,code:'delete_not_bot_message',terminal:true};

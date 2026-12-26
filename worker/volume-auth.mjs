@@ -1,30 +1,34 @@
-import { createRequire } from 'node:module';
+import { mkdir, rm } from 'node:fs/promises';
 import path from 'node:path';
 
-const require = createRequire(import.meta.url);
-const { LocalAuth } = require('whatsapp-web.js');
-
-// LocalAuth grava o perfil em disco e nao apaga no disconnect().
-// RemoteAuth.disconnect/logout e extractRemoteSession removem userDataDir e o backup.
 export const SESSION_CLIENT_ID = 'mensageria';
+export const BAILEYS_AUTH_DIR = 'baileys-auth';
 
-export class VolumeAuth extends LocalAuth {
+export class VolumeAuth {
   constructor(options = {}) {
-    super({ ...options, clientId: options.clientId || SESSION_CLIENT_ID });
+    this.clientId = options.clientId || SESSION_CLIENT_ID;
+    this.dataPath = path.resolve(options.dataPath || '.runtime/whatsapp');
+    this.authDir = path.join(this.dataPath, BAILEYS_AUTH_DIR);
   }
 
-  // Queda transitoria: a lib chama disconnect() antes do evento. Nao remover o volume.
+  async prepare() {
+    await mkdir(this.authDir, { recursive: true, mode: 0o700 });
+    return this.authDir;
+  }
+
+  // Queda transitoria nao remove o volume.
   async disconnect() {}
 
-  // destroy() do Client chega aqui. Fechar o browser nao apaga o perfil.
+  // Fechar o socket nao apaga o perfil.
   async destroy() {}
 
   async logout() {
-    if (!this.userDataDir) return;
+    if (!this.authDir) return;
     const root = path.resolve(this.dataPath);
-    const target = path.resolve(this.userDataDir);
+    const target = path.resolve(this.authDir);
     const relative = path.relative(root, target);
     if (!relative || relative.startsWith('..') || path.isAbsolute(relative)) throw new Error('invalid_session_path');
-    await super.logout();
+    await rm(target, { recursive: true, force: true, maxRetries: 4, retryDelay: 250 });
   }
 }
+

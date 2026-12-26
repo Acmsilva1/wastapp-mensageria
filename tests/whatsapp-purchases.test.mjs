@@ -12,7 +12,7 @@ import {VolumeRepository} from '../lib/volume-repository.mjs';
 import {createWhatsAppPurchases,recordWhatsAppPurchase,purchaseTextIntent,prunePurchaseState} from '../worker/whatsapp-purchases.mjs';
 import {extractPurchases,validatePurchaseExtraction,validateAudioMetadata,validateAudioBytes,transcribePurchaseAudio} from '../worker/purchase-groq.mjs';
 import {downloadAudioInPage,downloadPurchaseAudio} from '../worker/audio-media.mjs';
-const {Poll}=createRequire(import.meta.url)('whatsapp-web.js');
+import {Poll} from '../worker/baileys-client.mjs';
 const phone='+5511900000000',address='5511900000000@c.us',lid='123456789012345@lid';
 const env={WHATSAPP_PURCHASE_ENABLED:'true',WHATSAPP_PURCHASE_OWNER_PHONE:phone,WHATSAPP_PURCHASE_CALLBACK_TOKEN:'test-purchase-token-at-least-32-characters',SUPERAPP_API_ORIGIN:'https://super.example',GROQ_API_KEY:'test-only-placeholder'};
 const items=[{description:'Padaria',amount_cents:3550,payment:'debito'}];
@@ -366,9 +366,7 @@ test('download real do SDK omite MIME; compatibilidade informa OGG/Opus e limita
   assert.equal(options.mimetype,'audio/ogg; codecs=opus');assert.equal(options.type,'ptt');return data;
  }}},WWebJS:{arrayBufferToBase64Async:async bytes=>Buffer.from(bytes).toString('base64')}};
  try{
-  const Message=createRequire(import.meta.url)('whatsapp-web.js/src/structures/Message');
   const client={pupPage:{evaluate:(fn,arg)=>fn(arg)}};
-  await assert.rejects(Message.prototype.downloadMedia.call({client,hasMedia:true,id:{_serialized:'audio-id'}}),/Unexpected mimetype/);
   const media=await downloadPurchaseAudio(client,{id:{$1:'audio-id'}});
   assert.equal(media.mimetype,message.mimetype);assert.equal(Buffer.from(media.data,'base64').toString(),'OggS');
   const count=downloads;message.size=20;
