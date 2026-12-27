@@ -231,11 +231,11 @@ export function createWhatsAppFinanceMenu(options) {
  async function openMenu(who,messageId=null) {
   const previous=await sessionOf(who.scope.id);
   if(messageId && (previous?.processed?.includes(messageId) || previous?.outbound?.some(item=>item.id===messageId)))return false;
-  if(active(previous))await deletePrompts(previous.address || who.address,previous.prompt_ids);
+  if(active(previous))await deletePrompts(previous.address || who.address,[...(previous.prompt_ids || []),...(previous.answer_ids || [])]);
   const expires=now()+MENU_TTL;
   await change(root=>{
    const sessions=menus(root),old=sessions[who.scope.id];
-   sessions[who.scope.id]={version:who.scope.version,address:who.address,phone:who.phone,stage:'menu',opened_at:new Date(now()).toISOString(),expires_at:new Date(expires).toISOString(),prompt_ids:[],processed:[...(old?.processed || []),...(messageId?[messageId]:[])].slice(-50),outbound:old?.outbound || []};
+   sessions[who.scope.id]={version:who.scope.version,address:who.address,phone:who.phone,stage:'menu',opened_at:new Date(now()).toISOString(),expires_at:new Date(expires).toISOString(),prompt_ids:[],answer_ids:[],processed:[...(old?.processed || []),...(messageId?[messageId]:[])].slice(-50),outbound:old?.outbound || []};
   });
   scheduleTimer(who.scope.id,new Date(expires).toISOString());
   const promptIds=[];
@@ -255,9 +255,11 @@ export function createWhatsAppFinanceMenu(options) {
   let text;
   try { text=FORMATTERS[index](await fetchMenu(who.scope,who.phone,{env})); }
   catch { console.error(JSON.stringify({event:'finance_menu_query_failed',option:MENU_KEYS[index]})); text=MENU_ERROR_TEXT; }
+  const answerIds=[];
   for(const part of splitMessage(text)){
-   try { await outbound(who,part); } catch { console.error('finance_menu_reply_unconfirmed'); }
+   try { const id=await outbound(who,part); if(id)answerIds.push(id); } catch { console.error('finance_menu_reply_unconfirmed'); }
   }
+  await change(root=>{const s=menus(root)[who.scope.id];if(s)s.answer_ids=[...(s.answer_ids || []),...answerIds];});
   const expires=now()+MENU_TTL,promptIds=[];
   await change(root=>{const s=menus(root)[who.scope.id];if(s){s.stage='continue';s.expires_at=new Date(expires).toISOString();s.prompt_ids=[];}});
   scheduleTimer(who.scope.id,new Date(expires).toISOString());
@@ -272,18 +274,18 @@ export function createWhatsAppFinanceMenu(options) {
  async function finishContinue(who,answer) {
   const session=await sessionOf(who.scope.id);
   cancelTimer(who.scope.id);
-  await deletePrompts(who.address,session?.prompt_ids);
-  await change(root=>{const s=menus(root)[who.scope.id];if(s)s.prompt_ids=[];});
+  await deletePrompts(who.address,[...(session?.prompt_ids || []),...(session?.answer_ids || [])]);
+  await change(root=>{const s=menus(root)[who.scope.id];if(s){s.prompt_ids=[];s.answer_ids=[];}});
   if(answer==='yes')return openMenu(who);
-  await change(root=>{const s=menus(root)[who.scope.id];if(s){s.stage='closed';s.prompt_ids=[];}});
+  await change(root=>{const s=menus(root)[who.scope.id];if(s){s.stage='closed';s.prompt_ids=[];s.answer_ids=[];}});
   try { await outbound(who,CLOSE_TEXT); } catch { console.error('finance_menu_reply_unconfirmed'); }
   return true;
  }
 
  async function closeExpired(scopeId,session) {
   cancelTimer(scopeId);
-  await deletePrompts(session.address,session.prompt_ids);
-  await change(root=>{const s=menus(root)[scopeId];if(s){s.stage='closed';s.prompt_ids=[];}});
+  await deletePrompts(session.address,[...(session.prompt_ids || []),...(session.answer_ids || [])]);
+  await change(root=>{const s=menus(root)[scopeId];if(s){s.stage='closed';s.prompt_ids=[];s.answer_ids=[];}});
   try {
    const id=await sendRaw(session.address,TIMEOUT_TEXT);
    if(id)await change(root=>{const s=menus(root)[scopeId];if(s){s.outbound=[...(s.outbound || []),{id,at:now()}].slice(-80);}});

@@ -88,6 +88,7 @@ test('as 4 opções por texto: apagam o menu, respondem e perguntam se quer mais
    assert.deepEqual(f.polls().at(-1).content.pollOptions.map(o=>o.name),['Sim','Não']);
    const s=await f.menuState();assert.equal(s.stage,'continue');assert.equal(s.prompt_ids.length,2);
    assert.ok(!s.prompt_ids.includes(f.sent[1].id),'a resposta fica no chat e não entra nos prompts');
+   assert.deepEqual(s.answer_ids,[f.sent.find(x=>x.content===texts[1]).id],'a resposta fica registrada para ser apagada depois');
    assert.equal(f.extracts,0);
   }finally{await f.close();}
  }
@@ -105,31 +106,35 @@ test('as 4 opções por voto na enquete do menu',async()=>{
  }
 });
 
-test('"Sim" por texto e por enquete apaga a pergunta e reabre o menu',async()=>{
+test('"Sim" por texto e por enquete apaga a pergunta e a resposta e reabre o menu',async()=>{
  for(const via of ['texto','enquete']){
   const f=await fixture();try{
    await f.dispatch(f.message('oi'));await f.dispatch(f.message('4'));
-   const contIds=[...(await f.menuState()).prompt_ids];
+   const before=await f.menuState();
+   const contIds=[...before.prompt_ids],answerIds=[...before.answer_ids];
+   assert.equal(answerIds.length,1);
    f.deleted.length=0;
    if(via==='texto')assert.equal(await f.dispatch(f.message('sim')),'menu');
    else assert.equal(await f.dispatchVote(f.vote(contIds[1],0,'Sim')),'menu');
-   assert.deepEqual(f.deleted.map(d=>d.id),contIds);
-   const s=await f.menuState();assert.equal(s.stage,'menu');assert.equal(s.prompt_ids.length,2);
+   assert.deepEqual(f.deleted.map(d=>d.id),[...contIds,...answerIds]);
+   const s=await f.menuState();assert.equal(s.stage,'menu');assert.equal(s.prompt_ids.length,2);assert.deepEqual(s.answer_ids,[]);
    assert.match(f.texts().at(-1),/Menu financeiro/);
    assert.equal(f.polls().length,3);
   }finally{await f.close();}
  }
 });
 
-test('"Não" por texto e por enquete apaga a pergunta, manda saudação e encerra',async()=>{
+test('"Não" por texto e por enquete apaga a pergunta e a resposta, manda saudação e encerra',async()=>{
  for(const via of ['texto','enquete']){
   const f=await fixture();try{
    await f.dispatch(f.message('oi'));await f.dispatch(f.message('2'));
-   const contIds=[...(await f.menuState()).prompt_ids];
+   const before=await f.menuState();
+   const contIds=[...before.prompt_ids],answerIds=[...before.answer_ids];
+   assert.equal(answerIds.length,1);
    f.deleted.length=0;
    if(via==='texto')assert.equal(await f.dispatch(f.message('Não')),'menu');
    else assert.equal(await f.dispatchVote(f.vote(contIds[1],1,'Não')),'menu');
-   assert.deepEqual(f.deleted.map(d=>d.id),contIds);
+   assert.deepEqual(f.deleted.map(d=>d.id),[...contIds,...answerIds]);
    assert.equal(f.texts().at(-1),CLOSE_TEXT);
    assert.equal((await f.menuState()).stage,'closed');
    assert.equal(f.timers.size,0);
@@ -151,16 +156,66 @@ test('timeout ativo de 5 min no menu apaga a pergunta e envia encerramento autom
  }finally{await f.close();}
 });
 
-test('timeout ativo de 5 min na continuação preserva a resposta já entregue',async()=>{
+test('timeout ativo de 5 min na continuação apaga a pergunta e a resposta entregue',async()=>{
  const f=await fixture();try{
   await f.dispatch(f.message('oi'));await f.dispatch(f.message('1'));
-  const answerId=f.sent.find(s=>typeof s.content==='string' && s.content.startsWith('💰 *Débito')).id;
-  const contIds=[...(await f.menuState()).prompt_ids];
+  const before=await f.menuState();
+  const contIds=[...before.prompt_ids],answerIds=[...before.answer_ids];
+  assert.equal(answerIds.length,1);
   f.deleted.length=0;
   f.advance(5*60*1000+1000);await f.fireTimers();
-  assert.deepEqual(f.deleted.map(d=>d.id),contIds);
-  assert.ok(!f.deleted.some(d=>d.id===answerId));
+  assert.deepEqual(f.deleted.map(d=>d.id),[...contIds,...answerIds]);
   assert.equal(f.texts().at(-1),TIMEOUT_TEXT);
+  assert.ok(!f.deleted.some(d=>d.id===f.sent.at(-1).id),'o encerramento automático fica no chat');
+ }finally{await f.close();}
+});
+
+test('varredura ao reconectar apaga pergunta e resposta de sessão expirada na continuação',async()=>{
+ const f=await fixture();try{
+  await f.dispatch(f.message('oi'));await f.dispatch(f.message('3'));
+  const before=await f.menuState();
+  f.deleted.length=0;
+  f.menu.stop();f.advance(6*60*1000);
+  await f.restart().reconcile();
+  assert.deepEqual(f.deleted.map(d=>d.id),[...before.prompt_ids,...before.answer_ids]);
+  assert.equal(f.texts().at(-1),TIMEOUT_TEXT);
+ }finally{await f.close();}
+});
+
+test('novo "oi" com sessão aberta apaga pergunta e resposta anteriores',async()=>{
+ const f=await fixture();try{
+  await f.dispatch(f.message('oi'));await f.dispatch(f.message('2'));
+  const before=await f.menuState();
+  f.deleted.length=0;
+  assert.equal(await f.dispatch(f.message('oi')),'menu');
+  assert.deepEqual(f.deleted.map(d=>d.id),[...before.prompt_ids,...before.answer_ids]);
+  const s=await f.menuState();assert.equal(s.stage,'menu');assert.deepEqual(s.answer_ids,[]);
+ }finally{await f.close();}
+});
+
+test('resposta dividida em várias partes registra e apaga todas as partes',async()=>{
+ const data=structuredClone(summary);
+ data.debito_pix.itens=Array.from({length:220},(_,i)=>({descricao:'Lançamento detalhado número '+i,valor:12.5,data:'2026-12-10'}));
+ const f=await fixture({data});try{
+  await f.dispatch(f.message('oi'));await f.dispatch(f.message('1'));
+  const before=await f.menuState();
+  assert.ok(before.answer_ids.length>=2);
+  const partIds=f.sent.filter(x=>typeof x.content==='string' && x.content.includes('Lançamento detalhado')).map(x=>x.id);
+  assert.deepEqual(before.answer_ids,partIds);
+  f.deleted.length=0;
+  await f.dispatch(f.message('não'));
+  assert.deepEqual(f.deleted.map(d=>d.id),[...before.prompt_ids,...partIds]);
+ }finally{await f.close();}
+});
+
+test('saudação de encerramento e respostas de outros fluxos nunca são apagadas',async()=>{
+ const f=await fixture();try{
+  await f.dispatch(f.message('oi'));await f.dispatch(f.message('4'));
+  await f.dispatch(f.message('não'));
+  const closeId=f.sent.at(-1).id;
+  await f.dispatch(f.message('oi'));await f.dispatch(f.message('não'));
+  assert.ok(!f.deleted.some(d=>d.id===closeId));
+  assert.ok(f.deleted.every(d=>d.to===address));
  }finally{await f.close();}
 });
 
