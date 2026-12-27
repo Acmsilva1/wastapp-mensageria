@@ -7,7 +7,7 @@ import {extractPurchasesResilient,transcribePurchaseAudio,validateAudioMetadata,
 import {downloadPurchaseAudio} from './audio-media.mjs';
 
 const TTL=15*60*1000,DAY=24*60*60*1000;
-const BOT_PREFIX=/^(?:🧾|🦉|🤖|✅|❌|💧|🍽️|📊|💰|🐷|🚗|🥗|💙|💪|✨)/u;
+const BOT_PREFIX=/^(?:🧾|🦉|🤖|✅|❌|💧|🍽️|📊|💰|🐷|🚗|🥗|💙|💪|✨|👋|🙌|⏳|⚠️)/u;
 const normalize=text=>String(text || '').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().trim();
 const waterText=text=>parseWaterAmount(text)!==null || /^(?:bebi|agua|água|hidratei).*\b(?:ml|mililitros?|litros?)\b/i.test(text);
 const money=cents=>(cents/100).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});

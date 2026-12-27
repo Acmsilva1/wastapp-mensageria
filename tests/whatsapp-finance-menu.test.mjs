@@ -1,13 +1,13 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtemp,rm} from 'node:fs/promises';
+import {mkdtemp,rm,readFile} from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import {randomUUID} from 'node:crypto';
 import {recipientInput} from '../lib/domain.mjs';
 import {VolumeRepository} from '../lib/volume-repository.mjs';
 import {createWhatsAppPurchases} from '../worker/whatsapp-purchases.mjs';
-import {createWhatsAppFinanceMenu,isFinanceMenuTrigger,financeMenuChoice,continueAnswer,splitMessage,formatDebitoPix,formatDespesasFixas,CLOSE_TEXT,TIMEOUT_TEXT,CONTINUE_TEXT,MENU_ERROR_TEXT,MESSAGE_LIMIT} from '../worker/whatsapp-finance-menu.mjs';
+import {createWhatsAppFinanceMenu,isFinanceMenuTrigger,financeMenuChoice,continueAnswer,splitMessage,financeMenuText,formatDebitoPix,formatDespesasFixas,formatPoupanca,formatResumoGeral,CLOSE_TEXT,TIMEOUT_TEXT,CONTINUE_TEXT,MENU_ERROR_TEXT,MESSAGE_LIMIT} from '../worker/whatsapp-finance-menu.mjs';
 import {Poll} from '../worker/baileys-client.mjs';
 
 const phone='+5511900000000',address='5511900000000@c.us',lid='123456789012345@lid';
@@ -118,7 +118,7 @@ test('"Sim" por texto e por enquete apaga a pergunta e a resposta e reabre o men
    else assert.equal(await f.dispatchVote(f.vote(contIds[1],0,'Sim')),'menu');
    assert.deepEqual(f.deleted.map(d=>d.id),[...contIds,...answerIds]);
    const s=await f.menuState();assert.equal(s.stage,'menu');assert.equal(s.prompt_ids.length,2);assert.deepEqual(s.answer_ids,[]);
-   assert.match(f.texts().at(-1),/Menu financeiro/);
+   assert.match(f.texts().at(-1),/O que vamos conferir no seu financeiro agora/);
    assert.equal(f.polls().length,3);
   }finally{await f.close();}
  }
@@ -338,6 +338,18 @@ test('erro do Super App responde mensagem amigável e segue para a continuação
 });
 
 test('respostas do bot começam com prefixo ignorado pelo fluxo de compras',()=>{
- const prefix=/^(?:🧾|🦉|🤖|✅|❌|💧|🍽️|📊|💰|🐷|🚗|🥗|💙|💪|✨)/u;
- for(const text of [formatDebitoPix(summary),formatDespesasFixas(summary),CONTINUE_TEXT,CLOSE_TEXT,TIMEOUT_TEXT,MENU_ERROR_TEXT])assert.match(text,prefix);
+ const prefix=/^(?:🧾|🦉|🤖|✅|❌|💧|🍽️|📊|💰|🐷|🚗|🥗|💙|💪|✨|👋|🙌|⏳|⚠️)/u;
+ for(const text of [financeMenuText(),formatDebitoPix(summary),formatDespesasFixas(summary),formatPoupanca(summary),formatResumoGeral(summary),CONTINUE_TEXT,CLOSE_TEXT,TIMEOUT_TEXT,MENU_ERROR_TEXT]){
+  assert.match(text,prefix);
+  assert.doesNotMatch(text,/🦉/u);
+ }
+});
+
+test('filtro de mensagens próprias do fluxo de compras ignora os novos emojis do menu', async () => {
+ const src = await readFile(new URL('../worker/whatsapp-purchases.mjs', import.meta.url), 'utf8');
+ const literal = src.match(/const BOT_PREFIX=(\/.*\/u);/)[1];
+ const prefix = new Function('return ' + literal)();
+ for (const emoji of ['👋','🙌','⏳','⚠️','✨','💰','📊','🐷']) assert.ok(prefix.test(emoji + ' texto'), emoji);
+ assert.ok(!prefix.test('oi'));
+ assert.ok(!prefix.test('gastei 20 na padaria'));
 });

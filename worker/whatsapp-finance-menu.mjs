@@ -56,12 +56,12 @@ const plural=(n,one,many)=>`${n} ${n===1?one:many}`;
 const dayLabel=value=>{const m=/^(\d{4})-(\d{2})-(\d{2})/.exec(String(value || ''));return m?`${m[3]}/${m[2]}`:'';};
 
 export function financeMenuText() {
- return '💰 *Menu financeiro do Super App*\n\n1. 💳 Débito / Pix\n2. 📌 Despesas fixas\n3. 🐷 Poupança\n4. 📊 Resumo geral\n\nVote na enquete abaixo ou responda com *1*, *2*, *3* ou *4* nos próximos 5 minutos.';
+ return '👋 *Opa! Tudo certo por aí? O que vamos conferir no seu financeiro agora?*\n\n1. 💳 Débito / Pix\n2. 📌 Despesas fixas\n3. 🐷 Poupança\n4. 📊 Resumo geral\n\nVote na enquete abaixo ou responda com *1*, *2*, *3* ou *4* nos próximos 5 minutos.';
 }
-export const CONTINUE_TEXT='💰 *Quer ver mais alguma coisa?*\n\nVote na enquete abaixo ou responda *sim* ou *não*.';
-export const CLOSE_TEXT='🦉 Beleza! Qualquer coisa é só mandar "oi".';
-export const TIMEOUT_TEXT='🦉 Atendimento encerrado automaticamente após 5 minutos sem resposta. Quando precisar, é só mandar "oi".';
-export const MENU_ERROR_TEXT='🦉 Não consegui consultar o financeiro do Super App agora. Tente de novo em instantes ou veja direto no Super App.';
+export const CONTINUE_TEXT='✨ *Quer dar uma olhada em mais alguma coisa?*\n\nPode votar na enquete abaixo ou responder *sim* ou *não*.';
+export const CLOSE_TEXT='🙌 Combinado! Sempre que quiser dar uma espiada nas contas, é só mandar um "oi" que eu tô por aqui. Até já!';
+export const TIMEOUT_TEXT='⏳ Como ficou quietinho por 5 minutos, encerrei por aqui pra deixar o chat limpo. Quando quiser voltar, é só mandar um "oi"!';
+export const MENU_ERROR_TEXT='⚠️ Não consegui consultar o financeiro do Super App agora. Tente de novo em instantes ou veja direto no Super App.';
 
 export function formatDebitoPix(data) {
  const bloco=data.debito_pix;
@@ -241,7 +241,7 @@ export function createWhatsAppFinanceMenu(options) {
   const promptIds=[];
   try {
    const textId=await outbound(who,financeMenuText());if(textId)promptIds.push(textId);
-   const pollId=await outbound(who,new Poll('💰 Menu financeiro: o que você quer consultar?',MENU_OPTIONS,{allowMultipleAnswers:false}));if(pollId)promptIds.push(pollId);
+   const pollId=await outbound(who,new Poll('👋 O que vamos conferir no seu financeiro agora?',MENU_OPTIONS,{allowMultipleAnswers:false}));if(pollId)promptIds.push(pollId);
   } catch { console.error('finance_menu_open_failed'); }
   await change(root=>{const s=menus(root)[who.scope.id];if(s && s.stage==='menu')s.prompt_ids=promptIds;});
   return true;
@@ -265,7 +265,7 @@ export function createWhatsAppFinanceMenu(options) {
   scheduleTimer(who.scope.id,new Date(expires).toISOString());
   try {
    const textId=await outbound(who,CONTINUE_TEXT);if(textId)promptIds.push(textId);
-   const pollId=await outbound(who,new Poll('💰 Quer ver mais alguma coisa?',CONTINUE_OPTIONS,{allowMultipleAnswers:false}));if(pollId)promptIds.push(pollId);
+   const pollId=await outbound(who,new Poll('✨ Quer dar uma olhada em mais alguma coisa?',CONTINUE_OPTIONS,{allowMultipleAnswers:false}));if(pollId)promptIds.push(pollId);
   } catch { console.error('finance_menu_continue_failed'); }
   await change(root=>{const s=menus(root)[who.scope.id];if(s && s.stage==='continue')s.prompt_ids=promptIds;});
   return true;
