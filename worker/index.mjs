@@ -36,6 +36,7 @@ let activeSend;
 let closing;
 let lastQRAt = 0;
 const abort = new AbortController();
+let financeMenu;
 const replacements = createMessageReplacement({ repo, worker, revoke: (address, id) => revokeBotMessage(client, address, id) });
 
 async function close(reason = 'stopped') {
@@ -46,6 +47,7 @@ async function close(reason = 'stopped') {
   clearInterval(pairingPoll);
   closing = (async () => {
     if (activeSend) await Promise.race([activeSend.catch(() => {}), sleep(20000)]);
+    try { financeMenu?.stop(); } catch {}
     try { await client?.destroy(); } catch {}
     clearInterval(heartbeat);
     try {
@@ -156,7 +158,7 @@ async function run() {
   let qrGeneration = 0;
   const safeEvent = action => (...args) => { action(...args).catch(() => close('state_write_failed').finally(() => process.exit(1))); };
   const purchases = createWhatsAppPurchases({ client, repo, worker, Poll });
-  const financeMenu = createWhatsAppFinanceMenu({ client, repo, worker, Poll });
+  financeMenu = createWhatsAppFinanceMenu({ client, repo, worker, Poll });
   agentChannel = createAgentChannel({ client, repo, dataPath });
   const waterReplies = createWaterReplies({ client, repo, worker, replacements });
   const inbound = action => (...args) => { if (!ready || stopping) return; action(...args).catch(() => console.error('inbound_processing_failed')); };
@@ -212,6 +214,7 @@ async function run() {
     await repo.log(worker, 'connected');
     try { await agentChannel.ready(); } catch { console.error('agent_channel_owner_unavailable'); }
     ready = true;
+    try { await financeMenu.reconcile(); } catch { console.error('finance_menu_reconcile_failed'); }
   }));
   for (const event of ['auth_failure', 'disconnected']) client.on(event, safeEvent(async reason => {
     if (stopping) return;
