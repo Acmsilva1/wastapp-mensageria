@@ -2,14 +2,80 @@ import { recipientAccepts, recipientPermits } from '../lib/domain.mjs';
 import { metadataLookup } from './group-target.mjs';
 import { serializedId as serialized } from './serialized-id-compat.mjs';
 
+export const WATER_POLL_AMOUNTS = Object.freeze([500,1000,2000]);
 export const WATER_AMOUNTS = Object.freeze([100,200,300,400,500,1000,2000]);
-export const WATER_OPTIONS = WATER_AMOUNTS.map(n => n>=1000 ? `${n/1000} L` : `${n} ml`);
-export const WATER_QUESTION = '💧 Quanto você bebeu agora? Escolha uma opção. Cada lembrete registra apenas uma vez. Se necessário, responda a este lembrete com o volume, por exemplo: 200 ml.';
+const amountLabel = n => n>=1000 ? `${n/1000} L` : `${n} ml`;
+export const WATER_OPTIONS = WATER_POLL_AMOUNTS.map(amountLabel);
+export const WATER_QUESTION = '💧 Quanto você bebeu agora?';
+export const WATER_POLL_QUESTION_LIMIT = 255;
+const WATER_POLL_QUESTION_BUDGET = 220;
 export function parseWaterAmount(value) {
   const text=String(value ?? '').trim();
   const litres=text.match(/^([12])\s*(?:l|lt|litros?)$/i);
   if (litres) return Number(litres[1])*1000;
   return /^(100|200|300|400|500|1000|2000)\s*(?:ml)?$/i.test(text) ? Number(text.match(/^\d+/)[0]) : null;
+}
+export function waterVoteAmount(option) {
+  if (!option || typeof option!=='object') return null;
+  const name=typeof option.name==='string' ? option.name.trim() : '';
+  // O nome vem da própria enquete (o voto é casado pelo hash do texto), então vale também para enquetes antigas de 7 opções.
+  if (name) return parseWaterAmount(name);
+  return WATER_POLL_AMOUNTS[option.localId] ?? null;
+}
+function waterNumber(value) {
+  const digits=String(value ?? '').replace(/\./g,'');
+  return /^\d+$/.test(digits) ? Number(digits) : null;
+}
+export function extractWaterProgress(message) {
+  const text=String(message || '');
+  const usage=text.match(/\(\s*([\d.]+)\s+de\s+([\d.]+)\s*ml\s*\)/i);
+  const recorded=text.match(/J[áa] registradas:\s*([\d.]+)\s*\/\s*([\d.]+)\s*ml/i);
+  const goal=text.match(/Meta(?:\s*\([^)]*\))?:\s*([\d.]+)\s*ml/i);
+  const meta=waterNumber(usage?.[2] ?? recorded?.[2] ?? goal?.[1]);
+  if (!meta) return null;
+  const done=waterNumber(usage?.[1] ?? recorded?.[1]) ?? 0;
+  const leftMatch=text.match(/Faltam:?\s*([\d.]+)\s*ml/i);
+  const left=leftMatch ? waterNumber(leftMatch[1]) ?? Math.max(0,meta-done) : Math.max(0,meta-done);
+  const finished=done>=meta || left===0 || /Meta (?:de água concluída|de hoje concluída)/i.test(text);
+  return {done,meta,left,finished};
+}
+function waterName(job) {
+  const title=String(job?.title || '');
+  let name=title.includes(' - ') ? title.split(' - ').slice(1).join(' - ') : '';
+  if (!name.trim()) name=String(job?.message || '').match(/para\s+([^\n.]{1,80})\./)?.[1] || '';
+  name=name.replace(/[\u0000-\u001f\u007f]+/g,' ').replace(/\s+/g,' ').trim();
+  return /^(você|seu perfil)$/i.test(name) ? '' : name;
+}
+function shortenName(name,max) {
+  const chars=Array.from(name);
+  return chars.length<=max ? name : `${chars.slice(0,Math.max(1,max-1)).join('').trim()}…`;
+}
+function waterProgressBar(done,meta) {
+  const ratio=Math.min(Math.max(done/meta,0),1);
+  const filled=Math.round(ratio*8);
+  return `[${'■'.repeat(filled)}${'□'.repeat(8-filled)}] ${Math.round(ratio*100)}%`;
+}
+export function waterPollQuestion(job={}) {
+  const progress=extractWaterProgress(job?.message);
+  const name=waterName(job);
+  const build=who=>{
+    const greeting=who ? `💧 ${who}, hora da água!` : '💧 Hora da água!';
+    const lines=[greeting];
+    if (progress) {
+      lines.push(`📊 ${waterProgressBar(progress.done,progress.meta)} · ${progress.done} de ${progress.meta} ml`);
+      lines.push(progress.finished ? '🏆 Meta de hoje batida!' : `🎯 Faltam ${progress.left} ml`);
+    }
+    lines.push('',WATER_QUESTION);
+    return lines.join('\n');
+  };
+  const length=text=>Array.from(text).length;
+  for (const candidate of [name, name && shortenName(name,24), name && shortenName(name,12), '']) {
+    if (candidate===false || candidate===null) continue;
+    const text=build(candidate);
+    if (length(text)<=WATER_POLL_QUESTION_BUDGET) return text;
+  }
+  const text=build('');
+  return length(text)<=WATER_POLL_QUESTION_LIMIT ? text : `${Array.from(text).slice(0,WATER_POLL_QUESTION_LIMIT-1).join('')}…`;
 }
 export function brazilDate(now=new Date()) {
   return new Intl.DateTimeFormat('en-CA',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit'}).format(now);
@@ -214,7 +280,7 @@ export function createWaterReplies({client,repo,worker,env=process.env,send=(add
       for (const vote of votes || []) {
         if(vote.selectedOptions?.length!==1) continue;
         const option=vote.selectedOptions[0];
-        const amount=WATER_AMOUNTS[option.localId];
+        const amount=waterVoteAmount(option);
         if(!amount) continue;
         const messageId=serialized(vote.parentMessage?.id) || serialized(vote.parentMsgKey) || poll.whatsapp_id;
         const key=`${poll.id}:${messageId}:${serialized(vote.voter)}:${amount}`;
@@ -228,9 +294,8 @@ export function createWaterReplies({client,repo,worker,env=process.env,send=(add
       if(vote.selectedOptions?.length!==1) return Promise.resolve();
       const parent=vote.parentMessage;
       const option=vote.selectedOptions[0];
-      // Local IDs are authoritative for polls created with our fixed option order.
-      const amount=WATER_AMOUNTS[option.localId];
-      if(!amount || (option.name && parseWaterAmount(option.name)!==amount)) return Promise.resolve();
+      const amount=waterVoteAmount(option);
+      if(!amount) return Promise.resolve();
       const messageId=serialized(parent?.id) || serialized(vote.parentMsgKey);
       const address=voteChatAddress(vote);
       if (!messageId || !address) {

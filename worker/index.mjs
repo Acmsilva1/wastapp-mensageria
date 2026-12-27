@@ -13,7 +13,7 @@ import { resetPairingIfRequested, needsFreshPairing, qrRenewalStalled, removeSes
 import { applySessionFingerprint, sessionFingerprint } from './session-fingerprint.mjs';
 import { VolumeAuth, SESSION_CLIENT_ID } from './volume-auth.mjs';
 import { serializedId } from './serialized-id-compat.mjs';
-import { createWaterReplies, callbackConfig, WATER_OPTIONS, WATER_QUESTION } from './water-replies.mjs';
+import { createWaterReplies, callbackConfig, WATER_OPTIONS, waterPollQuestion } from './water-replies.mjs';
 import { createMessageReplacement, revokeBotMessage } from './message-replacement.mjs';
 import { createAgentChannel } from './agent-channel.mjs';
 import { createWhatsAppPurchases } from './whatsapp-purchases.mjs';
@@ -82,26 +82,17 @@ async function deliver(job) {
       const sentIds = [];
       sending = true;
       const water = job.water_prompt && callbackConfig();
-      // Lembrete com progresso + enquete opcional (500 ml / 1 L / 2 L). Proximo slot do mesmo perfil apaga este.
-      if (water) {
-        const reminder = await Promise.race([
-          client.sendMessage(address, `${whatsappOutbound(job)}\n\nQuer lançar água agora? (opcional) Use a enquete abaixo ou responda 500 ml, 1 L ou 2 L.`, { linkPreview: false, waitUntilMsgSent: true }),
-          new Promise((_, reject) => { sendTimer = setTimeout(() => reject(new Error('send_timeout')), 30000); })
-        ]);
-        clearTimeout(sendTimer);
-        if (!serializedId(reminder?.id)) throw new Error('water_binding_failed');
-        sentIds.push(serializedId(reminder.id));
-        await repo.bindWater(worker, job.id, address, serializedId(reminder.id));
-      }
+      // Uma unica enquete com o resumo do dia na pergunta e as opcoes 500 ml / 1 L / 2 L. O proximo slot do mesmo perfil apaga esta.
       const message = await Promise.race([
-        client.sendMessage(address, water ? new Poll(WATER_QUESTION, [...WATER_OPTIONS], { allowMultipleAnswers: false }) : whatsappOutbound(job), { linkPreview: false, waitUntilMsgSent: true }),
+        client.sendMessage(address, water ? new Poll(waterPollQuestion(job), [...WATER_OPTIONS], { allowMultipleAnswers: false }) : whatsappOutbound(job), { linkPreview: false, waitUntilMsgSent: true }),
         new Promise((_, reject) => { sendTimer = setTimeout(() => reject(new Error('send_timeout')), 30000); })
       ]);
       // 'sent' significa aceito pela biblioteca; nao significa lido ou entregue no celular.
-      if (!serializedId(message?.id)) throw new Error('send_missing_message_id');
+      if (!serializedId(message?.id)) throw new Error(water ? 'water_binding_failed' : 'send_missing_message_id');
       sentIds.push(serializedId(message.id));
+      if (water) await repo.bindWater(worker, job.id, address, serializedId(message.id));
       if (job.event_type === 'agent.notice') await agentChannel.bind(job, recipient, address, serializedId(message.id));
-      await replacements.complete(job, address, sentIds, water ? 2 : 1);
+      await replacements.complete(job, address, sentIds, 1);
     });
   } catch (error) {
     const code = sending ? sendDiagnostic(error) : ['group_unavailable', 'group_read_only', 'group_lookup_timeout', 'number_not_registered'].includes(error.message) ? error.message : 'lookup_failed';

@@ -8,7 +8,7 @@ import {PGlite} from '@electric-sql/pglite';
 import {Repository} from '../lib/repository.mjs';
 import {VolumeRepository} from '../lib/volume-repository.mjs';
 import {alertInput,recipientInput} from '../lib/domain.mjs';
-import {brazilDate,parseWaterAmount,createWaterReplies,requestWater,callbackConfig,WATER_OPTIONS,chatAddressFromSerialized,sameConversation,voteChatAddress} from '../worker/water-replies.mjs';
+import {brazilDate,parseWaterAmount,createWaterReplies,requestWater,callbackConfig,WATER_OPTIONS,waterPollQuestion,waterVoteAmount,chatAddressFromSerialized,sameConversation,voteChatAddress} from '../worker/water-replies.mjs';
 const token='water-contract-token-32-characters-test';
 function alert(date=brazilDate()) {
  const profile_id='1',dedupe_key=`agua:${date}:10:00:1`;
@@ -24,6 +24,40 @@ test('contrato assinado preserva o payload do produtor e rejeita cruzamento de p
  assert.equal(chatAddressFromSerialized('true_214082795909181@lid_3EB0BB793CBD1B55815517'),'214082795909181@lid');
  assert.equal(chatAddressFromSerialized('true_5527988516301@c.us_3EB0ABC'),'5527988516301@c.us');
  assert.equal(voteChatAddress({parentMessage:{id:{$1:'true_214@lid_3EB0'},to:undefined},parentMsgKey:'true_214@lid_3EB0'}),'214@lid');
+});
+test('enquete unica traz o resumo do dia na pergunta, cabe no limite e oferece so 500 ml, 1 L e 2 L',()=>{
+ assert.deepEqual(WATER_OPTIONS,['500 ml','1 L','2 L']);
+ const styled='💧 André, sua garrafinha tá por perto? Dá uns bons goles aí agora pra manter o ritmo.\n\n📊 *Uso diário:* [□□□□□□□□] 0% (0 de 4000 ml)\n🎯 *Faltam:* 4000 ml para a meta\n\n💙 Um gole de cada vez, bora manter o ritmo!';
+ const question=waterPollQuestion({title:'Progresso de agua - André',message:styled});
+ assert.equal(question,'💧 André, hora da água!\n📊 [□□□□□□□□] 0% · 0 de 4000 ml\n🎯 Faltam 4000 ml\n\n💧 Quanto você bebeu agora?');
+ assert.ok(Array.from(question).length<=190);
+ const original='💧 Hora de beber água, Juliana!\n📅 27/12/2026 · ⏰ 10:00\n🥤 Meta (Garrafa): 2500 ml\n✅ Já registradas: 1500 / 2500 ml\n🎯 Faltam 1000 ml para a meta.';
+ assert.match(waterPollQuestion({title:'Progresso de agua - Juliana',message:original}),/Juliana, hora da água!\n📊 \[■■■■■□□□\] 60% · 1500 de 2500 ml\n🎯 Faltam 1000 ml/);
+ const done='📊 *Uso diário:* [■■■■■■■■] 100% (4200 de 4000 ml)\n🎉 *Meta de hoje concluída!* Mandou muito bem!';
+ assert.match(waterPollQuestion({title:'Progresso de agua - André',message:done}),/🏆 Meta de hoje batida!/);
+ const huge=waterPollQuestion({title:`Progresso de agua - ${'Nome '.repeat(80)}`,message:styled});
+ assert.ok(Array.from(huge).length<255);
+ assert.match(huge,/…, hora da água!/);
+ assert.doesNotMatch(huge,/garrafinha|Quer lançar/);
+ const plain=waterPollQuestion({title:'[TESTE] Água',message:'Teste do SuperApp: alerta de água para Jobson.'});
+ assert.equal(plain,'💧 Jobson, hora da água!\n\n💧 Quanto você bebeu agora?');
+});
+test('voto usa o nome da opcao, inclusive em enquetes antigas de 7 opcoes, e texto livre aceita volumes validos',()=>{
+ assert.equal(waterVoteAmount({localId:0,name:'500 ml'}),500);
+ assert.equal(waterVoteAmount({localId:1,name:'1 L'}),1000);
+ assert.equal(waterVoteAmount({localId:2,name:'2 L'}),2000);
+ assert.equal(waterVoteAmount({localId:1,name:'200 ml'}),200);
+ assert.equal(waterVoteAmount({localId:5,name:'1 L'}),1000);
+ assert.equal(waterVoteAmount({localId:6,name:'2 L'}),2000);
+ assert.equal(waterVoteAmount({localId:4,name:'500 ml'}),500);
+ assert.equal(waterVoteAmount({localId:1}),1000);
+ assert.equal(waterVoteAmount({localId:4}),null);
+ assert.equal(waterVoteAmount({localId:0,name:'outra coisa'}),null);
+ assert.equal(parseWaterAmount('200 ml'),200);
+ assert.equal(parseWaterAmount('400'),400);
+ assert.equal(parseWaterAmount('1 lt'),1000);
+ assert.equal(parseWaterAmount('350 ml'),null);
+ assert.equal(parseWaterAmount('1,5 L'),null);
 });
 test('mesma conversa aceita par PN/@lid resolvido pelo mapeamento oficial',async()=>{
  const pn='5511900000000@c.us',lid='214082795909181@lid';
@@ -106,4 +140,12 @@ for(const mode of ['sql','volume']) test(`${mode}: persistencia, restart, voto, 
  await repo.saveRecipient(recipientInput({name:'Pessoa',phone,audience:'1',events:['health.diet_menu'],permissions:['water.record']}));
  await handlers.vote(vote());assert.equal(requests.length,10,'turning water off revokes replies even with a legacy flag');
  } finally {if(db) await db.close();if(dir) await rm(dir,{recursive:true,force:true});}
+});
+
+test('worker envia somente a enquete de agua e vincula o proprio id da enquete',async()=>{
+ const worker=await readFile(new URL('../worker/index.mjs',import.meta.url),'utf8');
+ assert.match(worker,/new Poll\(waterPollQuestion\(job\)/);
+ assert.doesNotMatch(worker,/Quer lançar água agora/);
+ assert.match(worker,/await repo\.bindWater\(worker, job\.id, address, serializedId\(message\.id\)\)/);
+ assert.match(worker,/await replacements\.complete\(job, address, sentIds, 1\)/);
 });
