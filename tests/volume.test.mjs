@@ -12,7 +12,8 @@ import { encrypt } from '../lib/crypto.mjs';
 import { createHandler } from '../lib/http-handler.mjs';
 import { PAIRING_SESSION_NAMES, needsFreshPairing } from '../worker/pairing-reset.mjs';
 import { VolumeAuth, SESSION_CLIENT_ID, BAILEYS_AUTH_DIR } from '../worker/volume-auth.mjs';
-import { SESSION_CODE_FILES, applySessionFingerprint, buildFingerprint, sessionFingerprint } from '../worker/session-fingerprint.mjs';
+import { fileURLToPath } from 'node:url';
+import { AUTH_FORMAT_VERSION, LEGACY_CODE_FINGERPRINTS, SESSION_ENGINE, applySessionFingerprint, buildFingerprint, compatibilityFingerprint, sessionFingerprint } from '../worker/session-fingerprint.mjs';
 
 const recipient = (overrides = {}) => recipientInput({ name: 'Teste', phone: '+55 (11) 90000-0000', audience: 'perfil-a', events: ['health.water_progress'], ...overrides });
 const alert = (overrides = {}) => alertInput({ source: 'superapp', audience: 'perfil-a', event_type: 'health.water_progress', idempotency_key: 'agua:volume', title: 'Teste', message: 'MENSAGEM-PENDENTE-UNICA', ...overrides });
@@ -21,15 +22,58 @@ async function tempVolume() {
   return mkdtemp(path.join(tmpdir(), 'mensageria-volume-'));
 }
 
-test('fingerprint muda com a versao do worker e nao com o painel', async () => {
-  const files = [['worker/index.mjs', 'perfil']];
-  assert.equal(buildFingerprint('1.0.0', files), buildFingerprint('1.0.0', files));
-  assert.notEqual(buildFingerprint('1.0.0', files), buildFingerprint('1.0.1', files));
-  assert.notEqual(buildFingerprint('1.0.0', files), buildFingerprint('1.0.0', [...files, ['worker/volume-auth.mjs', 'auth']]));
-  assert.deepEqual(SESSION_CODE_FILES, ['worker/index.mjs', 'worker/baileys-client.mjs', 'worker/pairing-reset.mjs', 'worker/volume-auth.mjs', 'worker/session-fingerprint.mjs']);
-  assert.equal(SESSION_CODE_FILES.some(name => name.startsWith('public/') || name.includes('group-target')), false);
+test('fingerprint depende so da engine, da versao do Baileys e do formato/pasta de auth', async () => {
+  const base = { baileysVersion: '7.0.0-rc14' };
+  assert.equal(compatibilityFingerprint(base), compatibilityFingerprint({ ...base }));
+  assert.notEqual(compatibilityFingerprint(base), compatibilityFingerprint({ baileysVersion: '7.0.0-rc15' }));
+  assert.notEqual(compatibilityFingerprint(base), compatibilityFingerprint({ ...base, engine: 'whatsapp-web.js' }));
+  assert.notEqual(compatibilityFingerprint(base), compatibilityFingerprint({ ...base, authFormat: AUTH_FORMAT_VERSION + 1 }));
+  assert.notEqual(compatibilityFingerprint(base), compatibilityFingerprint({ ...base, authDir: 'outra-pasta-auth' }));
+  assert.throws(() => compatibilityFingerprint({}), /missing_baileys_version/);
+  const files = [['baileys', '7.0.0-rc14']];
+  assert.equal(buildFingerprint('baileys', files), buildFingerprint('baileys', files));
+  assert.notEqual(buildFingerprint('baileys', files), buildFingerprint('whatsapp-web.js', files));
+  assert.equal(SESSION_ENGINE, 'baileys');
   assert.equal(await sessionFingerprint(), await sessionFingerprint());
+  assert.match(await sessionFingerprint(), /^[a-f0-9]{64}$/);
   assert.equal(PAIRING_SESSION_NAMES.includes(BAILEYS_AUTH_DIR), true);
+});
+
+test('mudanca em worker/index.mjs ou em outro codigo de aplicacao nao altera o fingerprint', async () => {
+  const repoRoot = fileURLToPath(new URL('..', import.meta.url));
+  const appFiles = ['worker/index.mjs', 'worker/whatsapp-finance-menu.mjs', 'worker/baileys-client.mjs', 'worker/purchase-groq.mjs', 'package.json'];
+  const before = await sessionFingerprint();
+  const source = await readFile(new URL('../worker/session-fingerprint.mjs', import.meta.url), 'utf8');
+  for (const name of appFiles) assert.equal(source.includes(`'${name}'`), false, `${name} nao deve entrar no fingerprint`);
+  const target = path.join(repoRoot, 'worker/index.mjs');
+  const original = await readFile(target);
+  try {
+    await writeFile(target, Buffer.concat([original, Buffer.from('\n// alteracao de regra de negocio\n')]));
+    assert.notEqual(Buffer.compare(await readFile(target), original), 0);
+    assert.equal(await sessionFingerprint(), before);
+  } finally {
+    await writeFile(target, original);
+  }
+  assert.equal(Buffer.compare(await readFile(target), original), 0);
+});
+
+test('marcador legado do formato antigo e migrado sem apagar a sessao; outro marcador diferente ainda apaga', async () => {
+  const root = await tempVolume();
+  const session = path.join(root, BAILEYS_AUTH_DIR);
+  try {
+    await mkdir(session, { recursive: true });
+    await writeFile(path.join(session, 'creds.json'), '{"me":{}}');
+    const legacy = LEGACY_CODE_FINGERPRINTS[0];
+    const current = await sessionFingerprint();
+    await writeFile(path.join(root, 'session-fingerprint'), `${legacy}\n`);
+    assert.equal(await applySessionFingerprint(root, current), false);
+    assert.equal(await readFile(path.join(session, 'creds.json'), 'utf8'), '{"me":{}}');
+    assert.equal((await readFile(path.join(root, 'session-fingerprint'), 'utf8')).trim(), current);
+    assert.equal(await applySessionFingerprint(root, current), false);
+    assert.equal(await readFile(path.join(session, 'creds.json'), 'utf8'), '{"me":{}}');
+    assert.equal(await applySessionFingerprint(root, 'c'.repeat(64)), true);
+    await assert.rejects(readFile(path.join(session, 'creds.json')), { code: 'ENOENT' });
+  } finally { await rm(root, { recursive: true, force: true }); }
 });
 
 test('fingerprint novo apaga so o pareamento; o mesmo codigo e a primeira gravacao conservam o perfil', async () => {
