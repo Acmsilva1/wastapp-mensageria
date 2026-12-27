@@ -17,6 +17,7 @@ import { createWaterReplies, callbackConfig, WATER_OPTIONS, WATER_QUESTION } fro
 import { createMessageReplacement, revokeBotMessage } from './message-replacement.mjs';
 import { createAgentChannel } from './agent-channel.mjs';
 import { createWhatsAppPurchases } from './whatsapp-purchases.mjs';
+import { createWhatsAppFinanceMenu } from './whatsapp-finance-menu.mjs';
 import { BaileysClient, Poll } from './baileys-client.mjs';
 
 const worker = randomUUID();
@@ -155,17 +156,19 @@ async function run() {
   let qrGeneration = 0;
   const safeEvent = action => (...args) => { action(...args).catch(() => close('state_write_failed').finally(() => process.exit(1))); };
   const purchases = createWhatsAppPurchases({ client, repo, worker, Poll });
+  const financeMenu = createWhatsAppFinanceMenu({ client, repo, worker, Poll });
   agentChannel = createAgentChannel({ client, repo, dataPath });
   const waterReplies = createWaterReplies({ client, repo, worker, replacements });
   const inbound = action => (...args) => { if (!ready || stopping) return; action(...args).catch(() => console.error('inbound_processing_failed')); };
   client.on('vote_update', inbound(async vote => {
     console.error(JSON.stringify({ event: 'vote_update_received', options: vote?.selectedOptions?.length || 0 }));
-    await waterReplies.vote(vote); await purchases.vote(vote);
+    await waterReplies.vote(vote); if (await financeMenu.vote(vote)) return; await purchases.vote(vote);
   }));
   // message_create includes own-account replies; authorization still requires its recipient registration.
   client.on('message_create', inbound(async message => {
     if (await agentChannel.message(message)) return;
     await waterReplies.message(message);
+    if (await financeMenu.message(message)) return;
     await purchases.message(message);
   }));
   async function noteGroupFailure(error) {
