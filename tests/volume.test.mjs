@@ -25,7 +25,8 @@ async function tempVolume() {
 test('fingerprint depende so da engine, da versao do Baileys e do formato/pasta de auth', async () => {
   const base = { baileysVersion: '7.0.0-rc14' };
   assert.equal(compatibilityFingerprint(base), compatibilityFingerprint({ ...base }));
-  assert.notEqual(compatibilityFingerprint(base), compatibilityFingerprint({ baileysVersion: '7.0.0-rc15' }));
+  assert.equal(compatibilityFingerprint(base), compatibilityFingerprint({ baileysVersion: '7.3.1' }));
+  assert.notEqual(compatibilityFingerprint(base), compatibilityFingerprint({ baileysVersion: '8.0.0' }));
   assert.notEqual(compatibilityFingerprint(base), compatibilityFingerprint({ ...base, engine: 'whatsapp-web.js' }));
   assert.notEqual(compatibilityFingerprint(base), compatibilityFingerprint({ ...base, authFormat: AUTH_FORMAT_VERSION + 1 }));
   assert.notEqual(compatibilityFingerprint(base), compatibilityFingerprint({ ...base, authDir: 'outra-pasta-auth' }));
