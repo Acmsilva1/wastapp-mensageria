@@ -558,10 +558,31 @@ export class BaileysClient extends EventEmitter {
       same = aliases.has(remote);
     }
     if (!same) return { ok: false, code: 'delete_wrong_conversation', terminal: true };
-    await this.socket.sendMessage(key.remoteJid, {
-      delete: { remoteJid: key.remoteJid, fromMe: true, id: key.id }
+    const target = await this.revokeTargetJid(key);
+    await this.socket.sendMessage(target, {
+      delete: { remoteJid: target, fromMe: true, id: key.id }
     });
     return { ok: true, mode: 'everyone' };
+  }
+
+  async revokeTargetJid(key) {
+    const remote = jidNormalizedUser(key.remoteJid) || key.remoteJid;
+    if (typeof remote !== 'string' || remote.endsWith('@lid')) return remote;
+    const alt = key.remoteJidAlt ? (jidNormalizedUser(key.remoteJidAlt) || key.remoteJidAlt) : null;
+    if (typeof alt === 'string' && alt.endsWith('@lid')) return alt;
+    const pn = toWorkerJid(remote);
+    const remembered = pn ? this.pnToLid.get(pn) : null;
+    if (remembered) return remembered;
+    try {
+      const lid = await this.socket?.signalRepository?.lidMapping?.getLIDForPN?.(remote);
+      const normalized = lid ? (jidNormalizedUser(lid) || lid) : null;
+      if (typeof normalized === 'string' && normalized.endsWith('@lid')) {
+        const workerLid = toWorkerJid(normalized);
+        if (workerLid && pn) this.rememberLidPhone(workerLid, pn);
+        return normalized;
+      }
+    } catch {}
+    return remote;
   }
 
   async getPollVotes(messageId) {

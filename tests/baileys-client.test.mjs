@@ -153,8 +153,9 @@ test('BaileysClient conecta, emite qr/ready, envia texto e enquete, descriptogra
     // Revoke message (including via LID alias)
     const revoked = await client.revokeMessage('111222333444@lid', txt.id._serialized);
     assert.deepEqual(revoked, { ok: true, mode: 'everyone' });
+    assert.equal(socket.sent.at(-1).jid, '111222333444@lid');
     assert.deepEqual(socket.sent.at(-1).content.delete, {
-      remoteJid: '5527999990000@s.whatsapp.net',
+      remoteJid: '111222333444@lid',
       fromMe: true,
       id: 'MSG-1'
     });
@@ -177,3 +178,32 @@ test('BaileysClient conecta, emite qr/ready, envia texto e enquete, descriptogra
   }
 });
 
+
+test('revogacao usa o LID mapeado mesmo sem cache da mensagem e cai no PN se nao houver LID', async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'baileys-revoke-'));
+  const socket = makeMockSocket();
+  const client = new BaileysClient({
+    authDir: dir,
+    useAuthState: async () => ({ state: { creds: {}, keys: {} }, saveCreds: async () => {} }),
+    makeSocket: () => socket,
+    fetchVersion: async () => ({ version: [2, 3000, 0] })
+  });
+  try {
+    await client.initialize();
+    socket.ev.emit('connection.update', { connection: 'open' });
+    const stored = 'true_5527888881111@c.us_3EB0ABC';
+    const viaStore = await client.revokeMessage("5527888881111@c.us", stored);
+    assert.deepEqual(viaStore, { ok: true, mode: 'everyone' });
+    assert.equal(socket.sent.at(-1).jid, '5527888881111@s.whatsapp.net');
+    assert.equal(socket.sent.at(-1).content.delete.remoteJid, '5527888881111@s.whatsapp.net');
+
+    socket.signalRepository = { lidMapping: { getLIDForPN: async pn => pn.startsWith('5527888881111') ? '111222333444@lid' : null } };
+    const viaMapping = await client.revokeMessage("5527888881111@c.us", stored);
+    assert.deepEqual(viaMapping, { ok: true, mode: 'everyone' });
+    assert.equal(socket.sent.at(-1).jid, '111222333444@lid');
+    assert.deepEqual(socket.sent.at(-1).content.delete, { remoteJid: '111222333444@lid', fromMe: true, id: '3EB0ABC' });
+  } finally {
+    await client.destroy();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
